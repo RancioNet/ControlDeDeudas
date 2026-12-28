@@ -4,29 +4,25 @@ const STORAGE_KEYS = {
 };
 
 let state = {
-  people: [], // { id, name, debts: [{ id, amount, description, paid, createdAt }] }
+  people: [],
   selectedPersonId: null,
   searchQuery: '',
   scriptUrl: ''
 };
 
-// Referencias del DOM
 const els = {
   syncStatus: document.getElementById('syncStatus'),
   btnSyncNow: document.getElementById('btnSyncNow'),
   btnOpenConfig: document.getElementById('btnOpenConfig'),
   totalPendiente: document.getElementById('totalPendiente'),
   totalPersonas: document.getElementById('totalPersonas'),
-
   viewProfiles: document.getElementById('viewProfiles'),
   viewDetail: document.getElementById('viewDetail'),
-
   formNewProfile: document.getElementById('formNewProfile'),
   inputPersonName: document.getElementById('inputPersonName'),
   inputSearchProfile: document.getElementById('inputSearchProfile'),
   profilesList: document.getElementById('profilesList'),
   emptyProfilesMsg: document.getElementById('emptyProfilesMsg'),
-
   btnBackToProfiles: document.getElementById('btnBackToProfiles'),
   btnDeleteProfile: document.getElementById('btnDeleteProfile'),
   detailPersonName: document.getElementById('detailPersonName'),
@@ -36,7 +32,6 @@ const els = {
   inputDebtDesc: document.getElementById('inputDebtDesc'),
   debtsList: document.getElementById('debtsList'),
   emptyDebtsMsg: document.getElementById('emptyDebtsMsg'),
-
   configModal: document.getElementById('configModal'),
   modalBackdrop: document.getElementById('modalBackdrop'),
   btnCloseModal: document.getElementById('btnCloseModal'),
@@ -45,11 +40,9 @@ const els = {
   btnPullFromSheet: document.getElementById('btnPullFromSheet'),
   btnCopyScript: document.getElementById('btnCopyScript'),
   appsScriptCode: document.getElementById('appsScriptCode'),
-
   toast: document.getElementById('toast')
 };
 
-// Utilidades
 function uid() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -72,9 +65,7 @@ function showToast(msg) {
   els.toast.textContent = msg;
   els.toast.classList.remove('hidden');
   clearTimeout(showToast._timer);
-  showToast._timer = setTimeout(() => {
-    els.toast.classList.add('hidden');
-  }, 2600);
+  showToast._timer = setTimeout(() => els.toast.classList.add('hidden'), 2600);
 }
 
 function getPersonPendingTotal(person) {
@@ -87,15 +78,12 @@ function getGlobalPendingTotal() {
   return state.people.reduce((acc, p) => acc + getPersonPendingTotal(p), 0);
 }
 
-// Persistencia local y nube
 function saveLocal() {
   localStorage.setItem(STORAGE_KEYS.DATA, JSON.stringify({ people: state.people }));
 }
 
 function loadLocal() {
-  const savedUrl = localStorage.getItem(STORAGE_KEYS.SCRIPT_URL) || '';
-  state.scriptUrl = savedUrl;
-
+  state.scriptUrl = localStorage.getItem(STORAGE_KEYS.SCRIPT_URL) || '';
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.DATA);
     if (raw) {
@@ -159,99 +147,29 @@ async function pullFromSheet() {
   }
 }
 
-async function saveAndSync(toastMsg = null) {
+async function saveAndSync(msg = null) {
   saveLocal();
   render();
-  if (toastMsg) showToast(toastMsg);
-  if (state.scriptUrl) {
-    await pushToSheet(true);
-  }
+  if (msg) showToast(msg);
+  if (state.scriptUrl) await pushToSheet(true);
 }
 
-// Navegación
-function openProfile(personId) {
-  state.selectedPersonId = personId;
-  render();
+function escapeHtml(str) {
+  return String(str)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
 }
 
-function goBackToProfiles() {
-  state.selectedPersonId = null;
-  render();
-}
-
-// Acciones de perfiles y deudas
-async function createProfile(name) {
-  const cleanName = name.trim();
-  if (!cleanName) return;
-
-  state.people.unshift({
-    id: uid(),
-    name: cleanName,
-    debts: []
-  });
-
-  await saveAndSync(`Perfil "${cleanName}" creado`);
-}
-
-async function deleteCurrentProfile() {
-  const person = state.people.find((p) => p.id === state.selectedPersonId);
-  if (!person) return;
-
-  const ok = confirm(`¿Eliminar el perfil de "${person.name}" y todas sus deudas?`);
-  if (!ok) return;
-
-  state.people = state.people.filter((p) => p.id !== person.id);
-  state.selectedPersonId = null;
-  await saveAndSync('Perfil eliminado');
-}
-
-async function addDebt(amount, description) {
-  const person = state.people.find((p) => p.id === state.selectedPersonId);
-  const numAmount = Number(amount);
-  const cleanDesc = description.trim();
-
-  if (!person || Number.isNaN(numAmount) || numAmount <= 0 || !cleanDesc) return;
-
-  person.debts.unshift({
-    id: uid(),
-    amount: numAmount,
-    description: cleanDesc,
-    paid: false,
-    createdAt: new Date().toISOString()
-  });
-
-  await saveAndSync('Deuda agregada');
-}
-
-async function toggleDebtPaid(debtId) {
-  const person = state.people.find((p) => p.id === state.selectedPersonId);
-  if (!person) return;
-
-  const debt = person.debts.find((d) => d.id === debtId);
-  if (!debt) return;
-
-  debt.paid = !debt.paid;
-  await saveAndSync(debt.paid ? 'Marcada como pagada' : 'Marcada como pendiente');
-}
-
-async function deleteDebt(debtId) {
-  const person = state.people.find((p) => p.id === state.selectedPersonId);
-  if (!person) return;
-
-  person.debts = person.debts.filter((d) => d.id !== debtId);
-  await saveAndSync('Deuda eliminada');
-}
-
-// Renderizado
 function renderSummary() {
   els.totalPendiente.textContent = formatMoney(getGlobalPendingTotal());
   els.totalPersonas.textContent = String(state.people.length);
 }
 
 function renderProfilesList() {
-  const query = state.searchQuery.trim().toLowerCase();
-  const filtered = state.people.filter((p) => p.name.toLowerCase().includes(query));
-
+  const q = state.searchQuery.trim().toLowerCase();
+  const filtered = state.people.filter((p) => p.name.toLowerCase().includes(q));
   els.profilesList.innerHTML = '';
 
   if (filtered.length === 0) {
@@ -263,11 +181,9 @@ function renderProfilesList() {
   }
 
   els.emptyProfilesMsg.classList.add('hidden');
-
   filtered.forEach((person) => {
     const pendingTotal = getPersonPendingTotal(person);
     const pendingCount = (person.debts || []).filter((d) => !d.paid).length;
-
     const li = document.createElement('li');
     li.className = 'profile-item';
     li.innerHTML = `
@@ -277,7 +193,10 @@ function renderProfilesList() {
       </div>
       <div class="profile-amount">${formatMoney(pendingTotal)}</div>
     `;
-    li.addEventListener('click', () => openProfile(person.id));
+    li.addEventListener('click', () => {
+      state.selectedPersonId = person.id;
+      render();
+    });
     els.profilesList.appendChild(li);
   });
 }
@@ -293,7 +212,6 @@ function renderDetailView(person) {
   }
 
   els.emptyDebtsMsg.classList.add('hidden');
-
   person.debts.forEach((debt) => {
     const li = document.createElement('li');
     li.className = `debt-item ${debt.paid ? 'paid' : ''}`;
@@ -312,25 +230,21 @@ function renderDetailView(person) {
         </button>
       </div>
     `;
-
-    li.querySelector('.btn-toggle-paid').addEventListener('click', () => toggleDebtPaid(debt.id));
-    li.querySelector('.btn-delete-debt').addEventListener('click', () => deleteDebt(debt.id));
+    li.querySelector('.btn-toggle-paid').addEventListener('click', async () => {
+      debt.paid = !debt.paid;
+      await saveAndSync(debt.paid ? 'Marcada como pagada' : 'Marcada como pendiente');
+    });
+    li.querySelector('.btn-delete-debt').addEventListener('click', async () => {
+      person.debts = person.debts.filter((d) => d.id !== debt.id);
+      await saveAndSync('Deuda eliminada');
+    });
     els.debtsList.appendChild(li);
   });
-}
-
-function escapeHtml(str) {
-  return String(str)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
 }
 
 function render() {
   renderSummary();
   updateSyncStatus();
-
   const activePerson = state.people.find((p) => p.id === state.selectedPersonId);
   if (activePerson) {
     els.viewProfiles.classList.remove('active');
@@ -344,7 +258,6 @@ function render() {
   }
 }
 
-// Modal de Google Sheets
 function openConfigModal() {
   els.inputScriptUrl.value = state.scriptUrl;
   els.configModal.classList.remove('hidden');
@@ -355,11 +268,13 @@ function closeConfigModal() {
   els.configModal.classList.add('hidden');
 }
 
-// Eventos
 els.formNewProfile.addEventListener('submit', async (e) => {
   e.preventDefault();
-  await createProfile(els.inputPersonName.value);
+  const name = els.inputPersonName.value.trim();
+  if (!name) return;
+  state.people.unshift({ id: uid(), name, debts: [] });
   els.inputPersonName.value = '';
+  await saveAndSync(`Perfil "${name}" creado`);
   els.inputPersonName.focus();
 });
 
@@ -368,14 +283,30 @@ els.inputSearchProfile.addEventListener('input', (e) => {
   renderProfilesList();
 });
 
-els.btnBackToProfiles.addEventListener('click', goBackToProfiles);
-els.btnDeleteProfile.addEventListener('click', deleteCurrentProfile);
+els.btnBackToProfiles.addEventListener('click', () => {
+  state.selectedPersonId = null;
+  render();
+});
+
+els.btnDeleteProfile.addEventListener('click', async () => {
+  const person = state.people.find((p) => p.id === state.selectedPersonId);
+  if (!person) return;
+  if (!confirm(`¿Eliminar el perfil de "${person.name}" y todas sus deudas?`)) return;
+  state.people = state.people.filter((p) => p.id !== person.id);
+  state.selectedPersonId = null;
+  await saveAndSync('Perfil eliminado');
+});
 
 els.formNewDebt.addEventListener('submit', async (e) => {
   e.preventDefault();
-  await addDebt(els.inputDebtAmount.value, els.inputDebtDesc.value);
+  const person = state.people.find((p) => p.id === state.selectedPersonId);
+  const amount = Number(els.inputDebtAmount.value);
+  const description = els.inputDebtDesc.value.trim();
+  if (!person || Number.isNaN(amount) || amount <= 0 || !description) return;
+  person.debts.unshift({ id: uid(), amount, description, paid: false, createdAt: new Date().toISOString() });
   els.inputDebtAmount.value = '';
   els.inputDebtDesc.value = '';
+  await saveAndSync('Deuda agregada');
   els.inputDebtAmount.focus();
 });
 
@@ -390,9 +321,7 @@ els.formConfigUrl.addEventListener('submit', async (e) => {
   closeConfigModal();
   updateSyncStatus();
   showToast(state.scriptUrl ? 'URL guardada' : 'URL quitada (solo local)');
-  if (state.scriptUrl && state.people.length > 0) {
-    await pushToSheet(false);
-  }
+  if (state.scriptUrl && state.people.length > 0) await pushToSheet(false);
 });
 
 els.btnPullFromSheet.addEventListener('click', async () => {
@@ -419,6 +348,5 @@ els.btnCopyScript.addEventListener('click', async () => {
   }
 });
 
-// Inicio
 loadLocal();
 render();

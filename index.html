@@ -4,13 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Control de Deudas</title>
-  <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="InAPP/inapp.css">
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="InAPP/inapp.css" />
+  <script src="InAPP/inapp.js"></script>
 </head>
 <body>
   <div id="appActualizacion">
-        <h1>Necesita <a href="InAPP/Deudas.apk">actualizar</a> la aplicación ahora mismo</h1>
+    <h1>Necesita <a href="InAPP/Deudas.apk">actualizar</a> la aplicación ahora mismo</h1>
   </div>
+
   <header class="topbar">
     <div class="container topbar-inner">
       <div class="brand">
@@ -26,14 +28,13 @@
           Sincronizar
         </button>
         <button id="btnOpenConfig" class="btn btn-outline" type="button">
-          Google Sheets
+          Conectar Google Sheets
         </button>
       </div>
     </div>
   </header>
 
   <main class="container main-content">
-    <!-- Resumen general -->
     <section class="summary-grid" aria-label="Resumen general">
       <article class="card summary-card">
         <span class="summary-label">Total pendiente por cobrar</span>
@@ -45,7 +46,7 @@
       </article>
     </section>
 
-    <!-- VISTA 1: Lista de perfiles -->
+    <!-- VISTA 1: Perfiles -->
     <section id="viewProfiles" class="view active">
       <div class="card">
         <h2>Crear perfil de persona</h2>
@@ -80,7 +81,7 @@
       </div>
     </section>
 
-    <!-- VISTA 2: Detalle de una persona -->
+    <!-- VISTA 2: Detalle de persona -->
     <section id="viewDetail" class="view">
       <div class="detail-topbar">
         <button id="btnBackToProfiles" class="btn btn-ghost" type="button">
@@ -141,17 +142,17 @@
     </section>
   </main>
 
-  <!-- Modal de configuración de Google Sheets -->
+  <!-- Modal Google Sheets -->
   <div id="configModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <div class="modal-backdrop" id="modalBackdrop"></div>
     <div class="modal-card">
       <div class="modal-header">
-        <h2 id="modalTitle">Vincular Hoja de Google</h2>
+        <h2 id="modalTitle">Conectar Google Sheets</h2>
         <button id="btnCloseModal" class="icon-btn" type="button" aria-label="Cerrar">✕</button>
       </div>
 
       <p class="modal-desc">
-        Pegá la URL de tu <strong>Web App de Google Apps Script</strong> para guardar y sincronizar tus datos en tu propia hoja de cálculo. Dejala vacía si querés usar solo este dispositivo.
+        Pegá la URL de tu <strong>Web App de Google Apps Script</strong> para guardar y sincronizar tus datos en tu propia hoja de cálculo.
       </p>
 
       <form id="formConfigUrl" class="modal-form">
@@ -220,6 +221,5 @@ function doPost(e) {
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="app.js"></script>
-  <script src="InAPP/inapp.js"></script>
 </body>
 </html>
