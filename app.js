@@ -1,352 +1,638 @@
-const STORAGE_KEYS = {
-  DATA: 'deudas_app_data_v1',
-  SCRIPT_URL: 'deudas_app_script_url_v1'
-};
 
-let state = {
-  people: [],
-  selectedPersonId: null,
-  searchQuery: '',
-  scriptUrl: ''
-};
+    (function () {
+      const STORAGE_KEY = 'control_de_deudas_data_v1';
+      const SHEETS_CONFIG_KEY = 'control_de_deudas_sheets_v1';
 
-const els = {
-  syncStatus: document.getElementById('syncStatus'),
-  btnSyncNow: document.getElementById('btnSyncNow'),
-  btnOpenConfig: document.getElementById('btnOpenConfig'),
-  totalPendiente: document.getElementById('totalPendiente'),
-  totalPersonas: document.getElementById('totalPersonas'),
-  viewProfiles: document.getElementById('viewProfiles'),
-  viewDetail: document.getElementById('viewDetail'),
-  formNewProfile: document.getElementById('formNewProfile'),
-  inputPersonName: document.getElementById('inputPersonName'),
-  inputSearchProfile: document.getElementById('inputSearchProfile'),
-  profilesList: document.getElementById('profilesList'),
-  emptyProfilesMsg: document.getElementById('emptyProfilesMsg'),
-  btnBackToProfiles: document.getElementById('btnBackToProfiles'),
-  btnDeleteProfile: document.getElementById('btnDeleteProfile'),
-  detailPersonName: document.getElementById('detailPersonName'),
-  detailPersonTotal: document.getElementById('detailPersonTotal'),
-  formNewDebt: document.getElementById('formNewDebt'),
-  inputDebtAmount: document.getElementById('inputDebtAmount'),
-  inputDebtDesc: document.getElementById('inputDebtDesc'),
-  debtsList: document.getElementById('debtsList'),
-  emptyDebtsMsg: document.getElementById('emptyDebtsMsg'),
-  configModal: document.getElementById('configModal'),
-  modalBackdrop: document.getElementById('modalBackdrop'),
-  btnCloseModal: document.getElementById('btnCloseModal'),
-  formConfigUrl: document.getElementById('formConfigUrl'),
-  inputScriptUrl: document.getElementById('inputScriptUrl'),
-  btnPullFromSheet: document.getElementById('btnPullFromSheet'),
-  btnCopyScript: document.getElementById('btnCopyScript'),
-  appsScriptCode: document.getElementById('appsScriptCode'),
-  toast: document.getElementById('toast')
-};
+      // Estado en memoria
+      let state = {
+        profiles: [],
+        updatedAt: 0,
+      };
+      let sheetsConfig = {
+        url: '',
+      };
+      let activeProfileId = null;
+      let confirmCallback = null;
+      let toastTimer = null;
+      let cloudBusy = false;
 
-function uid() {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
+      // Referencias DOM
+      const viewProfiles = document.getElementById('viewProfiles');
+      const viewDetail = document.getElementById('viewDetail');
 
-function formatMoney(num) {
-  return new Intl.NumberFormat('es-AR', {
-    style: 'currency',
-    currency: 'ARS',
-    minimumFractionDigits: 2
-  }).format(Number(num) || 0);
-}
+      const summaryTotalAmount = document.getElementById('summaryTotalAmount');
+      const summaryPendingCount = document.getElementById('summaryPendingCount');
+      const summaryPeopleCount = document.getElementById('summaryPeopleCount');
+      const summaryActiveDebtors = document.getElementById('summaryActiveDebtors');
 
-function formatDate(isoString) {
-  const d = new Date(isoString);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' });
-}
+      const formCreateProfile = document.getElementById('formCreateProfile');
+      const inputPersonName = document.getElementById('inputPersonName');
+      const inputSearchProfile = document.getElementById('inputSearchProfile');
+      const profilesList = document.getElementById('profilesList');
+      const emptyProfilesState = document.getElementById('emptyProfilesState');
 
-function showToast(msg) {
-  els.toast.textContent = msg;
-  els.toast.classList.remove('hidden');
-  clearTimeout(showToast._timer);
-  showToast._timer = setTimeout(() => els.toast.classList.add('hidden'), 2600);
-}
+      const btnBackToProfiles = document.getElementById('btnBackToProfiles');
+      const btnDeleteProfile = document.getElementById('btnDeleteProfile');
+      const detailAvatar = document.getElementById('detailAvatar');
+      const detailName = document.getElementById('detailName');
+      const detailStats = document.getElementById('detailStats');
+      const detailTotal = document.getElementById('detailTotal');
+      const btnOpenNewDebtModal = document.getElementById('btnOpenNewDebtModal');
+      const debtsList = document.getElementById('debtsList');
+      const emptyDebtsState = document.getElementById('emptyDebtsState');
 
-function getPersonPendingTotal(person) {
-  return (person.debts || [])
-    .filter((d) => !d.paid)
-    .reduce((acc, d) => acc + Number(d.amount || 0), 0);
-}
+      const modalNewDebt = document.getElementById('modalNewDebt');
+      const modalDebtPersonSubtitle = document.getElementById('modalDebtPersonSubtitle');
+      const formNewDebt = document.getElementById('formNewDebt');
+      const inputDebtAmount = document.getElementById('inputDebtAmount');
+      const inputDebtDescription = document.getElementById('inputDebtDescription');
 
-function getGlobalPendingTotal() {
-  return state.people.reduce((acc, p) => acc + getPersonPendingTotal(p), 0);
-}
+      const btnOpenSheetsModal = document.getElementById('btnOpenSheetsModal');
+      const modalSheets = document.getElementById('modalSheets');
+      const inputSheetsUrl = document.getElementById('inputSheetsUrl');
+      const sheetsActions = document.getElementById('sheetsActions');
+      const btnImport = document.getElementById('btnImport');
+      const btnExport = document.getElementById('btnExport');
+      const btnSaveSheetsConfig = document.getElementById('btnSaveSheetsConfig');
+      const btnCopyScript = document.getElementById('btnCopyScript');
+      const appsScriptCode = document.getElementById('appsScriptCode');
+      const sheetsFeedback = document.getElementById('sheetsFeedback');
+      const syncDot = document.getElementById('syncDot');
+      const syncStatusSubtitle = document.getElementById('syncStatusSubtitle');
 
-function saveLocal() {
-  localStorage.setItem(STORAGE_KEYS.DATA, JSON.stringify({ people: state.people }));
-}
+      const modalConfirm = document.getElementById('modalConfirm');
+      const confirmTitle = document.getElementById('confirmTitle');
+      const confirmMessage = document.getElementById('confirmMessage');
+      const btnConfirmCancel = document.getElementById('btnConfirmCancel');
+      const btnConfirmOk = document.getElementById('btnConfirmOk');
 
-function loadLocal() {
-  state.scriptUrl = localStorage.getItem(STORAGE_KEYS.SCRIPT_URL) || '';
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.DATA);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      state.people = Array.isArray(parsed.people) ? parsed.people : [];
-    }
-  } catch {
-    state.people = [];
-  }
-}
+      const toast = document.getElementById('toast');
 
-function updateSyncStatus(text) {
-  if (text) {
-    els.syncStatus.textContent = text;
-    return;
-  }
-  els.syncStatus.textContent = state.scriptUrl
-    ? 'Vinculado a Google Sheets'
-    : 'Modo local (sin vincular)';
-}
+      // Utilidades
+      function generateId() {
+        return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+      }
 
-async function pushToSheet(silent = false) {
-  if (!state.scriptUrl) return;
-  try {
-    updateSyncStatus('Guardando en Google Sheets...');
-    await fetch(state.scriptUrl, {
-      method: 'POST',
-      mode: 'no-cors',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ data: { people: state.people } })
-    });
-    updateSyncStatus('Sincronizado con Google Sheets');
-    if (!silent) showToast('Sincronizado con Google Sheets');
-  } catch {
-    updateSyncStatus('Error al sincronizar');
-    if (!silent) showToast('No se pudo conectar con Google Sheets');
-  }
-}
+      function formatCurrency(amount) {
+        const num = Number(amount) || 0;
+        return new Intl.NumberFormat('es-AR', {
+          style: 'currency',
+          currency: 'ARS',
+          minimumFractionDigits: num % 1 === 0 ? 0 : 2,
+          maximumFractionDigits: 2,
+        }).format(num);
+      }
 
-async function pullFromSheet() {
-  if (!state.scriptUrl) {
-    showToast('Primero pegá la URL de tu Google Apps Script');
-    return;
-  }
-  try {
-    updateSyncStatus('Cargando desde Google Sheets...');
-    const res = await fetch(state.scriptUrl, { method: 'GET' });
-    const json = await res.json();
-    if (json && json.ok && json.data && Array.isArray(json.data.people)) {
-      state.people = json.data.people;
-      saveLocal();
+      function formatToday() {
+        return new Date().toLocaleDateString('es-AR', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+        });
+      }
+
+      function getInitials(name) {
+        const parts = (name || '?').trim().split(/\s+/);
+        if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+        return parts[0].slice(0, 2).toUpperCase();
+      }
+
+      function showToast(message) {
+        toast.textContent = message;
+        toast.classList.remove('hidden');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toast.classList.add('hidden');
+        }, 2800);
+      }
+
+      function openConfirm(title, message, onConfirm, okLabel = 'Eliminar') {
+        btnConfirmOk.textContent = okLabel;
+        confirmTitle.textContent = title;
+        confirmMessage.textContent = message;
+        confirmCallback = onConfirm;
+        modalConfirm.classList.remove('hidden');
+      }
+
+      function closeConfirm() {
+        modalConfirm.classList.add('hidden');
+        confirmCallback = null;
+      }
+
+      // Persistencia local
+      function loadLocalData() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed.profiles)) {
+              state = parsed;
+            }
+          }
+        } catch (err) {
+          console.error('Error cargando datos locales:', err);
+        }
+
+        try {
+          const rawCfg = localStorage.getItem(SHEETS_CONFIG_KEY);
+          if (rawCfg) {
+            sheetsConfig = Object.assign({ url: '' }, JSON.parse(rawCfg));
+          }
+        } catch (err) {
+          console.error('Error cargando config de Sheets:', err);
+        }
+      }
+
+      function saveLocalData() {
+        state.updatedAt = Date.now();
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (err) {
+          console.error('Error guardando datos locales:', err);
+        }
+      }
+
+      function saveSheetsConfig() {
+        try {
+          localStorage.setItem(SHEETS_CONFIG_KEY, JSON.stringify(sheetsConfig));
+        } catch (err) {
+          console.error('Error guardando config de Sheets:', err);
+        }
+        updateSyncIndicator();
+      }
+
+      function updateSyncIndicator() {
+        const linked = Boolean(sheetsConfig.url);
+        const online = navigator.onLine;
+        const color = !online ? 'bg-amber-500' : linked ? 'bg-emerald-500' : 'bg-slate-300';
+        syncDot.className = `w-2.5 h-2.5 rounded-full ${color}`;
+        syncStatusSubtitle.textContent = !online
+          ? 'Sin conexión: guardando en este dispositivo'
+          : linked ? 'Google Sheets vinculado' : 'Guardado en este dispositivo';
+        sheetsActions.classList.toggle('hidden', !linked);
+        updateCloudButtons();
+      }
+
+      function updateCloudButtons() {
+        const off = !navigator.onLine;
+        [btnImport, btnExport, btnSaveSheetsConfig].forEach((b) => { b.disabled = off || cloudBusy; });
+        btnOpenSheetsModal.disabled = off;
+        btnOpenSheetsModal.classList.toggle('opacity-50', off);
+      }
+
+      // Google Sheets (Apps Script)
+      async function callSheets(url, options) {
+        const res = await fetch(url, options);
+        let data;
+        try {
+          data = await res.json();
+        } catch (err) {
+          throw new Error('La URL no respondió como se esperaba. Revisá el acceso "Cualquier persona".');
+        }
+        if (data.ok === false) throw new Error(data.error);
+        if (data.version !== 2) throw new Error('La hoja tiene el código viejo. Pegá el nuevo y publicá una nueva versión.');
+        return data;
+      }
+
+      function setBusy(busy) {
+        cloudBusy = busy;
+        updateCloudButtons();
+      }
+
+      async function run(task) {
+        if (!navigator.onLine) {
+          showToast('Sin conexión a internet');
+          return;
+        }
+        setBusy(true);
+        try {
+          await task();
+        } catch (err) {
+          console.error(err);
+          // fetch lanza TypeError cuando no llega al servidor
+          const message = err instanceof TypeError ? 'No se pudo conectar. Revisá tu internet.' : err.message;
+          showToast(message);
+          sheetsFeedback.textContent = message;
+        }
+        setBusy(false);
+      }
+
+      const readSheet = () => callSheets(sheetsConfig.url, { method: 'GET', cache: 'no-store' });
+
+      function importFromSheets() {
+        run(async () => {
+          showToast('Leyendo la hoja...');
+          const remote = await readSheet();
+          const debts = remote.profiles.reduce((n, p) => n + p.debts.length, 0);
+          openConfirm(
+            'Importar desde la hoja',
+            `La hoja tiene ${remote.profiles.length} persona(s) y ${debts} deuda(s). Van a reemplazar lo que hay en este dispositivo.`,
+            () => {
+              state = { profiles: remote.profiles, updatedAt: 0 };
+              saveLocalData();
+              render();
+              showToast('Datos importados');
+            },
+            'Importar'
+          );
+        });
+      }
+
+      function exportToSheets() {
+        openConfirm(
+          'Exportar a la hoja',
+          'Se va a reemplazar el contenido de la hoja. Si la editaste a mano, importá primero.',
+          () => run(async () => {
+            showToast('Exportando...');
+            await callSheets(sheetsConfig.url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify(state),
+            });
+            showToast('Cambios exportados a la hoja');
+          }),
+          'Exportar'
+        );
+      }
+
+      // Cálculos
+      function getProfileTotals(profile) {
+        const debts = Array.isArray(profile.debts) ? profile.debts : [];
+        let pendingTotal = 0;
+        let pendingCount = 0;
+        let paidCount = 0;
+        debts.forEach((d) => {
+          if (d.paid) {
+            paidCount++;
+          } else {
+            pendingCount++;
+            pendingTotal += Number(d.amount) || 0;
+          }
+        });
+        return { pendingTotal, pendingCount, paidCount, totalCount: debts.length };
+      }
+
+      // Renderizado
+      function renderProfilesView() {
+        const query = inputSearchProfile.value.trim().toLowerCase();
+
+        let grandTotal = 0;
+        let grandPendingCount = 0;
+        let activeDebtors = 0;
+
+        state.profiles.forEach((p) => {
+          const t = getProfileTotals(p);
+          grandTotal += t.pendingTotal;
+          grandPendingCount += t.pendingCount;
+          if (t.pendingTotal > 0) activeDebtors++;
+        });
+
+        summaryTotalAmount.textContent = formatCurrency(grandTotal);
+        summaryPendingCount.textContent = `${grandPendingCount} ${grandPendingCount === 1 ? 'deuda pendiente' : 'deudas pendientes'}`;
+        summaryPeopleCount.textContent = String(state.profiles.length);
+        summaryActiveDebtors.textContent = `${activeDebtors} con saldo pendiente`;
+
+        const filtered = state.profiles.filter((p) =>
+          p.name.toLowerCase().includes(query)
+        );
+
+        profilesList.innerHTML = '';
+
+        if (filtered.length === 0) {
+          emptyProfilesState.classList.remove('hidden');
+          if (state.profiles.length > 0 && query) {
+            emptyProfilesState.querySelector('h3').textContent = 'Sin resultados';
+            emptyProfilesState.querySelector('p').textContent = `No hay perfiles que coincidan con "${inputSearchProfile.value.trim()}".`;
+          } else {
+            emptyProfilesState.querySelector('h3').textContent = 'Todavía no hay perfiles';
+            emptyProfilesState.querySelector('p').textContent = 'Escribí el nombre de una persona arriba y tocá "Crear perfil".';
+          }
+          return;
+        }
+
+        emptyProfilesState.classList.add('hidden');
+
+        filtered.forEach((profile) => {
+          const t = getProfileTotals(profile);
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.className = 'w-full text-left bg-white hover:bg-indigo-50/40 active:scale-[0.99] rounded-2xl p-4 border border-slate-200/80 hover:border-indigo-200 shadow-sm transition flex items-center justify-between gap-3';
+          card.innerHTML = `
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-11 h-11 rounded-xl ${t.pendingTotal > 0 ? 'bg-indigo-100 text-indigo-700' : 'bg-emerald-100 text-emerald-700'} flex items-center justify-center font-bold text-sm shrink-0">
+                ${escapeHtml(getInitials(profile.name))}
+              </div>
+              <div class="min-w-0">
+                <p class="font-bold text-slate-900 truncate">${escapeHtml(profile.name)}</p>
+                <p class="text-xs text-slate-500 mt-0.5">
+                  ${t.pendingCount} ${t.pendingCount === 1 ? 'pendiente' : 'pendientes'}${t.paidCount > 0 ? ` • ${t.paidCount} pagadas` : ''}
+                </p>
+              </div>
+            </div>
+            <div class="text-right shrink-0">
+              <p class="text-base sm:text-lg font-extrabold ${t.pendingTotal > 0 ? 'text-indigo-600' : 'text-emerald-600'}">
+                ${formatCurrency(t.pendingTotal)}
+              </p>
+              <p class="text-[11px] font-medium text-slate-400">Ver detalle &rarr;</p>
+            </div>
+          `;
+          card.addEventListener('click', () => {
+            activeProfileId = profile.id;
+            render();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          });
+          profilesList.appendChild(card);
+        });
+      }
+
+      function renderDetailView() {
+        const profile = state.profiles.find((p) => p.id === activeProfileId);
+        if (!profile) {
+          activeProfileId = null;
+          render();
+          return;
+        }
+
+        const t = getProfileTotals(profile);
+        detailAvatar.textContent = getInitials(profile.name);
+        detailName.textContent = profile.name;
+        detailStats.textContent = `${t.pendingCount} ${t.pendingCount === 1 ? 'pendiente' : 'pendientes'} • ${t.paidCount} ${t.paidCount === 1 ? 'pagada' : 'pagadas'}`;
+        detailTotal.textContent = formatCurrency(t.pendingTotal);
+        detailTotal.className = `text-3xl font-extrabold ${t.pendingTotal > 0 ? 'text-indigo-600' : 'text-emerald-600'}`;
+
+        const debts = Array.isArray(profile.debts) ? profile.debts : [];
+        debtsList.innerHTML = '';
+
+        if (debts.length === 0) {
+          emptyDebtsState.classList.remove('hidden');
+          return;
+        }
+        emptyDebtsState.classList.add('hidden');
+
+        // Mostrar primero las pendientes, más recientes arriba
+        const sorted = [...debts].sort((a, b) => {
+          if (a.paid !== b.paid) return a.paid ? 1 : -1;
+          return (b.createdAt || 0) - (a.createdAt || 0);
+        });
+
+        sorted.forEach((debt) => {
+          const item = document.createElement('div');
+          item.className = `bg-white rounded-2xl p-4 border ${debt.paid ? 'border-emerald-200/80 bg-emerald-50/30' : 'border-slate-200/80'} shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3`;
+          item.innerHTML = `
+            <div class="flex items-start gap-3 min-w-0">
+              <div class="mt-0.5 w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${debt.paid ? 'bg-emerald-100 text-emerald-700' : 'bg-indigo-50 text-indigo-600'}">
+                ${debt.paid
+                  ? '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>'
+                  : '<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1"/></svg>'
+                }
+              </div>
+              <div class="min-w-0">
+                <p class="font-semibold text-slate-900 break-words ${debt.paid ? 'line-through text-slate-500' : ''}">
+                  ${escapeHtml(debt.description)}
+                </p>
+                <div class="flex flex-wrap items-center gap-2 mt-1">
+                  <span class="text-xs text-slate-500">${escapeHtml(debt.date || '')}</span>
+                  <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ${debt.paid ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">
+                    ${debt.paid ? 'Pagada' : 'Pendiente'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between sm:justify-end gap-3 border-t sm:border-t-0 pt-3 sm:pt-0 border-slate-100 shrink-0">
+              <p class="text-lg font-extrabold ${debt.paid ? 'text-emerald-600 line-through' : 'text-slate-900'}">
+                ${formatCurrency(debt.amount)}
+              </p>
+              <div class="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-action="toggle-paid"
+                  class="px-3 py-1.5 rounded-lg text-xs font-semibold transition ${debt.paid ? 'bg-slate-100 hover:bg-slate-200 text-slate-700' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}"
+                >
+                  ${debt.paid ? 'Reactivar' : 'Pagada'}
+                </button>
+                <button
+                  type="button"
+                  data-action="delete-debt"
+                  title="Eliminar deuda"
+                  class="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 transition"
+                >
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M9 7h6" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          `;
+
+          item.querySelector('[data-action="toggle-paid"]').addEventListener('click', () => {
+            debt.paid = !debt.paid;
+            saveLocalData();
+            renderDetailView();
+            showToast(debt.paid ? 'Deuda marcada como pagada' : 'Deuda reactivada');
+          });
+
+          item.querySelector('[data-action="delete-debt"]').addEventListener('click', () => {
+            openConfirm(
+              'Eliminar deuda',
+              `¿Querés eliminar "${debt.description}" (${formatCurrency(debt.amount)})?`,
+              () => {
+                profile.debts = profile.debts.filter((d) => d.id !== debt.id);
+                saveLocalData();
+                renderDetailView();
+                showToast('Deuda eliminada');
+              }
+            );
+          });
+
+          debtsList.appendChild(item);
+        });
+      }
+
+      function render() {
+        updateSyncIndicator();
+        if (activeProfileId) {
+          viewProfiles.classList.add('hidden');
+          viewDetail.classList.remove('hidden');
+          renderDetailView();
+        } else {
+          viewDetail.classList.add('hidden');
+          viewProfiles.classList.remove('hidden');
+          renderProfilesView();
+        }
+      }
+
+      function escapeHtml(text) {
+        const div = document.createElement('div');
+        div.textContent = text == null ? '' : String(text);
+        return div.innerHTML;
+      }
+
+      // Eventos
+      formCreateProfile.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const name = inputPersonName.value.trim();
+        if (!name) return;
+        if (state.profiles.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
+          showToast('Ese perfil ya existe');
+          return;
+        }
+
+        const newProfile = {
+          id: generateId(),
+          name,
+          createdAt: Date.now(),
+          debts: [],
+        };
+        state.profiles.unshift(newProfile);
+        inputPersonName.value = '';
+        saveLocalData();
+        renderProfilesView();
+        showToast(`Perfil "${name}" creado`);
+      });
+
+      inputSearchProfile.addEventListener('input', renderProfilesView);
+
+      btnBackToProfiles.addEventListener('click', () => {
+        activeProfileId = null;
+        render();
+      });
+
+      btnDeleteProfile.addEventListener('click', () => {
+        const profile = state.profiles.find((p) => p.id === activeProfileId);
+        if (!profile) return;
+        openConfirm(
+          'Eliminar perfil completo',
+          `¿Seguro que querés eliminar el perfil de "${profile.name}" y todas sus deudas?`,
+          () => {
+            state.profiles = state.profiles.filter((p) => p.id !== profile.id);
+            activeProfileId = null;
+            saveLocalData();
+            render();
+            showToast('Perfil eliminado');
+          }
+        );
+      });
+
+      btnOpenNewDebtModal.addEventListener('click', () => {
+        const profile = state.profiles.find((p) => p.id === activeProfileId);
+        if (!profile) return;
+        modalDebtPersonSubtitle.textContent = `Para: ${profile.name}`;
+        formNewDebt.reset();
+        modalNewDebt.classList.remove('hidden');
+        setTimeout(() => inputDebtAmount.focus(), 50);
+      });
+
+      formNewDebt.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const profile = state.profiles.find((p) => p.id === activeProfileId);
+        if (!profile) return;
+
+        const amount = parseFloat(inputDebtAmount.value);
+        const description = inputDebtDescription.value.trim();
+        if (!amount || amount <= 0 || !description) return;
+
+        if (!Array.isArray(profile.debts)) profile.debts = [];
+        profile.debts.unshift({
+          id: generateId(),
+          amount,
+          description,
+          date: formatToday(),
+          paid: false,
+          createdAt: Date.now(),
+        });
+
+        saveLocalData();
+        modalNewDebt.classList.add('hidden');
+        renderDetailView();
+        showToast('Nueva deuda agregada');
+      });
+
+      // Cerrar modales
+      document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.getAttribute('data-close-modal');
+          document.getElementById(id).classList.add('hidden');
+        });
+      });
+
+      [modalNewDebt, modalSheets, modalConfirm].forEach((modal) => {
+        modal.addEventListener('click', (e) => {
+          if (e.target === modal) modal.classList.add('hidden');
+        });
+      });
+
+      btnConfirmCancel.addEventListener('click', closeConfirm);
+      btnConfirmOk.addEventListener('click', () => {
+        if (typeof confirmCallback === 'function') confirmCallback();
+        closeConfirm();
+      });
+
+      // Google Sheets Modal
+      btnOpenSheetsModal.addEventListener('click', () => {
+        inputSheetsUrl.value = sheetsConfig.url || '';
+        sheetsFeedback.textContent = '';
+        modalSheets.classList.remove('hidden');
+      });
+
+      btnSaveSheetsConfig.addEventListener('click', () => {
+        const url = inputSheetsUrl.value.trim();
+        if (!url) {
+          sheetsConfig = { url: '' };
+          saveSheetsConfig();
+          sheetsFeedback.textContent = 'Hoja desvinculada.';
+          return;
+        }
+        run(async () => {
+          sheetsFeedback.textContent = 'Comprobando la conexión...';
+          await callSheets(url, { method: 'GET', cache: 'no-store' });
+          sheetsConfig = { url };
+          saveSheetsConfig();
+          sheetsFeedback.textContent = 'Hoja vinculada. Ya podés importar y exportar.';
+        });
+      });
+
+      btnImport.addEventListener('click', importFromSheets);
+      btnExport.addEventListener('click', exportToSheets);
+
+      btnCopyScript.addEventListener('click', () => {
+        const text = appsScriptCode.textContent;
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        try {
+          document.execCommand('copy');
+          btnCopyScript.textContent = '¡Copiado!';
+          showToast('Código copiado al portapapeles');
+          setTimeout(() => {
+            btnCopyScript.textContent = 'Copiar código';
+          }, 2000);
+        } catch (err) {
+          showToast('No se pudo copiar automáticamente');
+        }
+        document.body.removeChild(textarea);
+      });
+
+      // Conexión
+      window.addEventListener('offline', () => {
+        modalSheets.classList.add('hidden');
+        updateSyncIndicator();
+        showToast('Sin conexión: tus cambios se guardan en este dispositivo');
+      });
+      window.addEventListener('online', () => {
+        updateSyncIndicator();
+        showToast('Volvió la conexión');
+      });
+
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('sw.js').catch((err) => console.error('Service Worker:', err));
+      }
+
+      // Inicio
+      loadLocalData();
       render();
-      updateSyncStatus('Datos cargados desde Google Sheets');
-      showToast('Datos actualizados desde la hoja');
-    } else {
-      throw new Error('Formato inesperado');
-    }
-  } catch {
-    updateSyncStatus('Error al leer la hoja');
-    showToast('No se pudieron leer los datos. Revisá la URL y permisos.');
-  }
-}
-
-async function saveAndSync(msg = null) {
-  saveLocal();
-  render();
-  if (msg) showToast(msg);
-  if (state.scriptUrl) await pushToSheet(true);
-}
-
-function escapeHtml(str) {
-  return String(str)
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
-
-function renderSummary() {
-  els.totalPendiente.textContent = formatMoney(getGlobalPendingTotal());
-  els.totalPersonas.textContent = String(state.people.length);
-}
-
-function renderProfilesList() {
-  const q = state.searchQuery.trim().toLowerCase();
-  const filtered = state.people.filter((p) => p.name.toLowerCase().includes(q));
-  els.profilesList.innerHTML = '';
-
-  if (filtered.length === 0) {
-    els.emptyProfilesMsg.classList.remove('hidden');
-    els.emptyProfilesMsg.textContent = state.people.length === 0
-      ? 'Aún no creaste ningún perfil. Escribí un nombre arriba para empezar.'
-      : 'No hay perfiles que coincidan con la búsqueda.';
-    return;
-  }
-
-  els.emptyProfilesMsg.classList.add('hidden');
-  filtered.forEach((person) => {
-    const pendingTotal = getPersonPendingTotal(person);
-    const pendingCount = (person.debts || []).filter((d) => !d.paid).length;
-    const li = document.createElement('li');
-    li.className = 'profile-item';
-    li.innerHTML = `
-      <div>
-        <div class="profile-name">${escapeHtml(person.name)}</div>
-        <div class="profile-meta">${pendingCount} ${pendingCount === 1 ? 'deuda pendiente' : 'deudas pendientes'}</div>
-      </div>
-      <div class="profile-amount">${formatMoney(pendingTotal)}</div>
-    `;
-    li.addEventListener('click', () => {
-      state.selectedPersonId = person.id;
-      render();
-    });
-    els.profilesList.appendChild(li);
-  });
-}
-
-function renderDetailView(person) {
-  els.detailPersonName.textContent = person.name;
-  els.detailPersonTotal.textContent = formatMoney(getPersonPendingTotal(person));
-  els.debtsList.innerHTML = '';
-
-  if (!person.debts || person.debts.length === 0) {
-    els.emptyDebtsMsg.classList.remove('hidden');
-    return;
-  }
-
-  els.emptyDebtsMsg.classList.add('hidden');
-  person.debts.forEach((debt) => {
-    const li = document.createElement('li');
-    li.className = `debt-item ${debt.paid ? 'paid' : ''}`;
-    li.innerHTML = `
-      <div>
-        <div class="debt-desc">${escapeHtml(debt.description)}</div>
-        <div class="debt-date">${formatDate(debt.createdAt)}${debt.paid ? ' · Pagada' : ''}</div>
-      </div>
-      <div class="debt-right">
-        <span class="debt-amount">${formatMoney(debt.amount)}</span>
-        <button class="btn btn-outline btn-sm btn-toggle-paid" type="button">
-          ${debt.paid ? 'Reabrir' : 'Pagada'}
-        </button>
-        <button class="btn btn-danger-outline btn-sm btn-delete-debt" type="button">
-          Borrar
-        </button>
-      </div>
-    `;
-    li.querySelector('.btn-toggle-paid').addEventListener('click', async () => {
-      debt.paid = !debt.paid;
-      await saveAndSync(debt.paid ? 'Marcada como pagada' : 'Marcada como pendiente');
-    });
-    li.querySelector('.btn-delete-debt').addEventListener('click', async () => {
-      person.debts = person.debts.filter((d) => d.id !== debt.id);
-      await saveAndSync('Deuda eliminada');
-    });
-    els.debtsList.appendChild(li);
-  });
-}
-
-function render() {
-  renderSummary();
-  updateSyncStatus();
-  const activePerson = state.people.find((p) => p.id === state.selectedPersonId);
-  if (activePerson) {
-    els.viewProfiles.classList.remove('active');
-    els.viewDetail.classList.add('active');
-    renderDetailView(activePerson);
-  } else {
-    state.selectedPersonId = null;
-    els.viewDetail.classList.remove('active');
-    els.viewProfiles.classList.add('active');
-    renderProfilesList();
-  }
-}
-
-function openConfigModal() {
-  els.inputScriptUrl.value = state.scriptUrl;
-  els.configModal.classList.remove('hidden');
-  els.inputScriptUrl.focus();
-}
-
-function closeConfigModal() {
-  els.configModal.classList.add('hidden');
-}
-
-els.formNewProfile.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const name = els.inputPersonName.value.trim();
-  if (!name) return;
-  state.people.unshift({ id: uid(), name, debts: [] });
-  els.inputPersonName.value = '';
-  await saveAndSync(`Perfil "${name}" creado`);
-  els.inputPersonName.focus();
-});
-
-els.inputSearchProfile.addEventListener('input', (e) => {
-  state.searchQuery = e.target.value;
-  renderProfilesList();
-});
-
-els.btnBackToProfiles.addEventListener('click', () => {
-  state.selectedPersonId = null;
-  render();
-});
-
-els.btnDeleteProfile.addEventListener('click', async () => {
-  const person = state.people.find((p) => p.id === state.selectedPersonId);
-  if (!person) return;
-  if (!confirm(`¿Eliminar el perfil de "${person.name}" y todas sus deudas?`)) return;
-  state.people = state.people.filter((p) => p.id !== person.id);
-  state.selectedPersonId = null;
-  await saveAndSync('Perfil eliminado');
-});
-
-els.formNewDebt.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const person = state.people.find((p) => p.id === state.selectedPersonId);
-  const amount = Number(els.inputDebtAmount.value);
-  const description = els.inputDebtDesc.value.trim();
-  if (!person || Number.isNaN(amount) || amount <= 0 || !description) return;
-  person.debts.unshift({ id: uid(), amount, description, paid: false, createdAt: new Date().toISOString() });
-  els.inputDebtAmount.value = '';
-  els.inputDebtDesc.value = '';
-  await saveAndSync('Deuda agregada');
-  els.inputDebtAmount.focus();
-});
-
-els.btnOpenConfig.addEventListener('click', openConfigModal);
-els.btnCloseModal.addEventListener('click', closeConfigModal);
-els.modalBackdrop.addEventListener('click', closeConfigModal);
-
-els.formConfigUrl.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  state.scriptUrl = els.inputScriptUrl.value.trim();
-  localStorage.setItem(STORAGE_KEYS.SCRIPT_URL, state.scriptUrl);
-  closeConfigModal();
-  updateSyncStatus();
-  showToast(state.scriptUrl ? 'URL guardada' : 'URL quitada (solo local)');
-  if (state.scriptUrl && state.people.length > 0) await pushToSheet(false);
-});
-
-els.btnPullFromSheet.addEventListener('click', async () => {
-  state.scriptUrl = els.inputScriptUrl.value.trim();
-  localStorage.setItem(STORAGE_KEYS.SCRIPT_URL, state.scriptUrl);
-  closeConfigModal();
-  await pullFromSheet();
-});
-
-els.btnSyncNow.addEventListener('click', async () => {
-  if (!state.scriptUrl) {
-    openConfigModal();
-    return;
-  }
-  await pushToSheet(false);
-});
-
-els.btnCopyScript.addEventListener('click', async () => {
-  try {
-    await navigator.clipboard.writeText(els.appsScriptCode.innerText);
-    showToast('Código de Apps Script copiado');
-  } catch {
-    showToast('No se pudo copiar automáticamente');
-  }
-});
-
-loadLocal();
-render();
+    })();
+  
