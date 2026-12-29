@@ -20,7 +20,7 @@ function InAPP(versionCliente) {
 
 // Dentro de la app: en vez de descargar en el WebViewer, le pasa la URL del APK a Kodular
 document.addEventListener('click', function (e) {
-    var enlace = e.target.closest('#appActualizacion actu');
+    var enlace = e.target.closest('#appActualizacion a');
     if (enlace && window.AppInventor) {
         e.preventDefault();
         window.AppInventor.setWebViewString(enlace.href);
