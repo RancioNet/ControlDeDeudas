@@ -15,6 +15,7 @@
       let confirmCallback = null;
       let toastTimer = null;
       let cloudBusy = false;
+      let changes = 0;
 
       // Referencias DOM
       const viewProfiles = document.getElementById('viewProfiles');
@@ -52,6 +53,7 @@
       const inputSheetsUrl = document.getElementById('inputSheetsUrl');
       const sheetsActions = document.getElementById('sheetsActions');
       const btnImport = document.getElementById('btnImport');
+      const chkAutoSync = document.getElementById('chkAutoSync');
       const btnExport = document.getElementById('btnExport');
       const btnSaveSheetsConfig = document.getElementById('btnSaveSheetsConfig');
       const btnCopyScript = document.getElementById('btnCopyScript');
@@ -143,12 +145,17 @@
         }
       }
 
-      function saveLocalData() {
+      function saveLocalData(changed = true) {
         state.updatedAt = Date.now();
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
         } catch (err) {
           console.error('Error guardando datos locales:', err);
+        }
+        if (changed) {
+          changes++;
+          setPending(true);
+          autoSync();
         }
       }
 
@@ -219,6 +226,45 @@
 
       const readSheet = () => callSheets(sheetsConfig.url, { method: 'GET', cache: 'no-store' });
 
+      // Sincronización automática
+      // "pendiente" = hay cambios del dispositivo que todavía no llegaron a la hoja
+      const PENDING_KEY = 'deudasPendiente';
+      const isPending = () => localStorage.getItem(PENDING_KEY) === '1';
+      function setPending(value) {
+        try {
+          localStorage.setItem(PENDING_KEY, value ? '1' : '0');
+        } catch (err) {
+          console.error(err);
+        }
+      }
+
+      async function autoSync() {
+        if (!sheetsConfig.auto || !sheetsConfig.url || !navigator.onLine || cloudBusy) return;
+        await run(async () => {
+          let again = true;
+          while (again) {
+            const before = changes;
+            // Leer primero: si la hoja tiene filas con errores, falla y no se pisa nada
+            const remote = await readSheet();
+            if (isPending()) {
+              const sent = changes;
+              await callSheets(sheetsConfig.url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify(state),
+              });
+              again = sent !== changes;
+              if (!again) setPending(false);
+            } else if (before === changes) {
+              state = { profiles: remote.profiles, updatedAt: 0 };
+              saveLocalData(false);
+              render();
+              again = false;
+            }
+          }
+        });
+      }
+
       function importFromSheets() {
         run(async () => {
           showToast('Leyendo la hoja...');
@@ -229,7 +275,8 @@
             `La hoja tiene ${remote.profiles.length} persona(s) y ${debts} deuda(s). Van a reemplazar lo que hay en este dispositivo.`,
             () => {
               state = { profiles: remote.profiles, updatedAt: 0 };
-              saveLocalData();
+              saveLocalData(false);
+              setPending(false);
               render();
               showToast('Datos importados');
             },
@@ -249,6 +296,7 @@
               headers: { 'Content-Type': 'text/plain;charset=utf-8' },
               body: JSON.stringify(state),
             });
+            setPending(false);
             showToast('Cambios exportados a la hoja');
           }),
           'Exportar'
@@ -571,24 +619,51 @@
       // Google Sheets Modal
       btnOpenSheetsModal.addEventListener('click', () => {
         inputSheetsUrl.value = sheetsConfig.url || '';
+        chkAutoSync.checked = Boolean(sheetsConfig.auto);
         sheetsFeedback.textContent = '';
         modalSheets.classList.remove('hidden');
       });
 
       btnSaveSheetsConfig.addEventListener('click', () => {
         const url = inputSheetsUrl.value.trim();
+        const auto = chkAutoSync.checked;
         if (!url) {
           sheetsConfig = { url: '' };
+          chkAutoSync.checked = false;
           saveSheetsConfig();
           sheetsFeedback.textContent = 'Hoja desvinculada.';
           return;
         }
         run(async () => {
           sheetsFeedback.textContent = 'Comprobando la conexión...';
-          await callSheets(url, { method: 'GET', cache: 'no-store' });
-          sheetsConfig = { url };
+          const remote = await callSheets(url, { method: 'GET', cache: 'no-store' });
+          const wasAuto = sheetsConfig.auto && sheetsConfig.url === url;
+          sheetsConfig = { url, auto: wasAuto && auto };
           saveSheetsConfig();
-          sheetsFeedback.textContent = 'Hoja vinculada. Ya podés importar y exportar.';
+          sheetsFeedback.textContent = 'Configuración guardada.';
+          if (!auto || wasAuto) return;
+
+          const enable = () => {
+            sheetsConfig = { url, auto: true };
+            saveSheetsConfig();
+            sheetsFeedback.textContent = 'Sincronización automática activada.';
+            setTimeout(autoSync);
+          };
+          if (!remote.profiles.length) {
+            setPending(true); // hoja vacía: se sube lo del dispositivo
+            enable();
+          } else if (!state.profiles.length) {
+            setPending(false);
+            enable();
+          } else {
+            modalSheets.classList.add('hidden');
+            openConfirm(
+              'Activar sincronización',
+              'Los datos de la hoja van a reemplazar los de este dispositivo. Si querés conservar los del dispositivo, cancelá y exportá primero.',
+              () => { setPending(false); enable(); },
+              'Activar'
+            );
+          }
         });
       });
 
@@ -625,14 +700,20 @@
       window.addEventListener('online', () => {
         updateSyncIndicator();
         showToast('Volvió la conexión');
+        autoSync();
       });
 
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('sw.js').catch((err) => console.error('Service Worker:', err));
       }
 
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) autoSync();
+      });
+
       // Inicio
       loadLocalData();
       render();
+      autoSync();
     })();
   
