@@ -176,7 +176,7 @@
         syncStatusSubtitle.textContent = !online
           ? 'Sin conexión: guardando en este dispositivo'
           : linked ? 'Google Sheets vinculado' : 'Guardado en este dispositivo';
-        sheetsActions.classList.toggle('hidden', !linked);
+        sheetsActions.classList.toggle('hidden', !linked || Boolean(sheetsConfig.auto));
         updateCloudButtons();
       }
 
